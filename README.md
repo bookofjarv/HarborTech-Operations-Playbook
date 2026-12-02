@@ -1,65 +1,30 @@
-# Week 11: Monitoring and Change Evidence
+# Week 13: AWS CloudFormation Infrastructure as Code and Failure Analysis
 
-## HarborTech Ticket Summary
-This investigation addresses HarborTech Ticket **TKT-2026-0011** for the client **Riverside Goods**. The client reported sudden website performance degradation following an unannounced change window. Specifically, the web tier Auto Scaling group (ASG) capacity dropped unexpectedly, leaving insufficient resources to handle incoming web traffic and triggering high-latency alarms.
-
-<img width="773" height="638" alt="image" src="https://github.com/user-attachments/assets/49c479f7-3b74-4dd6-9a85-5e8be158001e" />
-
-
-## Client Impact
-Unapproved infrastructure changes combined with delayed detection directly impact business continuity and customer trust. When capacity changes go undocumented or unmonitored:
-* **Availability Drops:** Under-provisioned web tiers lead to request queuing, high error rates, and connection timeouts.
-* **Support Drag:** Operations teams waste critical incident-response time hunting for root causes without a reliable change history.
-* **Security Blind Spots:** Unverified role sessions modifying production resources without change tickets expose the environment to unauthorized alterations and compliance risks.
-
-## AWS Services Involved
-* **Amazon CloudWatch Metrics:** Used to track system-level and custom performance telemetry, such as target response times.
-* **Amazon CloudWatch Logs:** Captured application-tier execution warnings, upstream response times, and healthy target counts.
-* **Amazon CloudWatch Alarms:** Automated the threshold evaluation to transition the operational status from `OK` to `ALARM`.
-* **AWS CloudTrail:** Recorded management-plane API activity and actor identity context.
-* **AWS Config:** Tracked resource configuration changes and historical state transitions (before-and-after states).
+## Ticket and Lab Summary
+This playbook entry documents Week 13 CloudFormation troubleshooting and Module 11 Infrastructure as Code (IaC) lab work across two scenarios:
+- **Ticket TKT-2026-0013 (Bright Path Services):** Investigation of a failed `bps-web-dev` CloudFormation deployment in `us-west-2` caused by an invalid AMI ID (`InvalidAMIID.NotFound`) on the `WebServer` resource.
+- **Module 11 Lab & Controlled Failure (`Lab` and `labfailnow` stacks in `us-east-1`):** Deployment observation of `LabVPC`, `IGW`, `VPCtoIGWConnection`, `PublicRouteTable`, `PublicRoute`, `PublicSubnet`, `PublicRouteTableAssociation`, and `AppSecurityGroup`, followed by a controlled `AppServer` image failure on stack `labfailnow` (`2026-12-01`) and template correction.
 
 ## Virtualization Connection
-In cloud-native, software-defined infrastructure, servers, networks, and scaling policies are managed via APIs rather than physical adjustments. Because physical hardware visibility is abstracted away, operations teams depend entirely on unified telemetry, immutable audit logs (`CloudTrail`), and configuration timelines (`AWS Config`) to reconstruct what changed, when it changed, and who initiated it.
+In software-defined cloud infrastructure, virtual networks, subnets, route tables, security groups, and virtual server instances are provisioned and modified through declarative templates and control-plane APIs rather than physical cables or bare-metal racking. Because hardware abstraction hides underlying host placement and state transitions, engineers rely on CloudFormation dependency graphs, stack event histories, and resource IDs to trace provisioning order, isolate failures, and verify cleanup.
 
-## Evidence Reviewed
-The operational evidence packet collected for TKT-2026-0011 comprises five sequential records:
-* **CloudTrail Management Event:** Captured an `UpdateAutoScalingGroup` API call executed by a role session (`RG-WebOps-Role`), modifying desired and maximum capacity parameters.
-* **AWS Config Resource History:** Recorded the precise configuration change showing the ASG desired capacity dropping from `3` to `1` and maximum capacity dropping from `4` to `1`.
-* **CloudWatch Target Response Time Metric:** Indicated an abrupt performance spike, with latency jumping from `0.3` seconds to `2.4` seconds.
-* **CloudWatch Application Logs (`/rg/web/app`):** Logged upstream response warnings averaging `2.38` seconds and confirmed only `1` healthy target remaining behind the load balancer.
-* **CloudWatch Alarm (`rg-web-latency-high`):** Transitioned state from `OK` to `ALARM` after crossing the latency threshold (>1s) for two consecutive evaluation periods.
+## Evidence Observed vs. Inferred
 
-## Operational Analysis
-* **Incident Window:** The incident degradation window opened at **14:05** with the configuration modification and culminated in an active alarm state at **14:09**.
-* **Reconstructed Timeline:**
-  1. **14:05:12** – CloudTrail records an `UpdateAutoScalingGroup` event via an assumed role session, setting `desiredCapacity: 1` and `maxSize: 1`.
-  2. **14:06:03** – AWS Config confirms the resource configuration change, logging the drop from desired capacity `3` to `1`.
-  3. **14:07:00** – CloudWatch records a sharp increase in target response time from `0.3 s` to `2.4 s`.
-  4. **14:07:30** – CloudWatch Logs (`/rg/web/app`) report slow upstream responses (`2.38 s`) and note that only `1` healthy target is active.
-  5. **14:09:00** – CloudWatch alarm `rg-web-latency-high` transitions from `OK` to `ALARM` after sustaining latency above the 1-second threshold.
-* **Supported Findings & Assumptions:** The evidence strongly supports the conclusion that the unannounced capacity reduction directly starved the web tier of compute resources, resulting in latency and subsequent alarm activation. However, whether the role session action was intentional maintenance or an unauthorized configuration error remains an open assumption requiring administrative verification.
+### Observed Evidence
+- **`Lab` Stack (`us-east-1`, Stack ID `arn:aws:cloudformation:us-east-1:891432261928:stack/Lab/74a7f680-ed4f-11f1-b51f-12ffd33265f9`):** Creation began at `2026-12-01 00:21:34 UTC-0600` and reached `CREATE_COMPLETE` at `2026-12-01 00:22:07 UTC-0600` (28 events total), mapping `LabVPC` to `vpc-09ce3943fad06ed01`, `PublicSubnet` to `subnet-0e1ea56ca9b37510f`, `IGW` to `igw-062fe147a3342af4e`, `AppSecurityGroup` to `sg-059b855fdebaa0b04`, `PublicRouteTable` to `rtb-08d737ccbc52b8c26`, `PublicRoute` to `rtb-08d737ccbc52b8c26|0.0.0.0/0`, `PublicRouteTableAssociation` to `rtbassoc-0be02a00e0622d3f1`, and `VPCtoIGWConnection` to `IGW|vpc-09ce3943fad06ed01`.
+- **Stage Timing on `Lab` Stack:** `IGW` and `LabVPC` started at `00:21:37` (`IGW` completed at `00:21:39`; `LabVPC` completed at `00:21:51`). `AppSecurityGroup`, `PublicRouteTable`, and `PublicSubnet` started at `00:21:51`, with `PublicSubnet` completing at `00:21:56`, `VPCtoIGWConnection` starting at `00:21:54` and completing at `00:21:57`, `AppSecurityGroup` completing at `00:22:00`, and `PublicRouteTable` completing at `00:22:03`. `PublicRoute` and `PublicRouteTableAssociation` started at `00:22:03` and both completed at `00:22:05`.
+- **Controlled Failure on `labfailnow` (`us-east-1`, Stack ID `arn:aws:cloudformation:us-east-1:891432261928:stack/labfailnow/a8f082d0-ed5a-11f1-a59a-0efcb6603087`):** Created at `2026-12-01 01:41:46 UTC-0600` using a test template setting `AppServer.Properties.ImageId` to `ami-00000000000000000`. At `2026-12-01 01:42:14 UTC-0600`, `AppServer` entered `CREATE_IN_PROGRESS` and immediately failed (`CREATE_FAILED`) with `Invalid id: "ami-00000000000000000" (expecting "ami-...") (Service: Ec2, Status Code: 400, Request ID: c0e5da63-38b3-49d9-8d14-e23eae4276ee)`. At `01:42:15 UTC-0600`, `PublicRouteTable` recorded `CREATE_FAILED` (`Resource creation cancelled`), and `labfailnow` entered `ROLLBACK_IN_PROGRESS` (`The following resource(s) failed to create: [AppServer, PublicRouteTable]. Rollback requested by user.`), finishing rollback at `2026-12-01 01:44:27 UTC-0600` (`ROLLBACK_COMPLETE`) with stack resources showing `DELETE_COMPLETE`.
 
-## Recommendation
-1. **Immediate Capacity Restoration:** Through proper change management channels, safely restore the web tier ASG desired capacity back to `3` and maximum capacity to `4`.
-2. **Post-Change Verification:** Monitor CloudWatch latency metrics and CloudWatch logs to verify that target response times return to the baseline (<0.5 s) and that healthy target counts reflect the restored capacity.
-3. **Change Control Audit:** Review change advisory board (CAB) logs to determine why no approved ticket existed for the 14:05 change window.
+### Inferred Analysis
+- Independent resources (`IGW`, `LabVPC`, and `LabBucket`) launch concurrently once stack creation starts, while dependent resources (`PublicSubnet`, `PublicRouteTable`, `AppSecurityGroup`, `VPCtoIGWConnection`, `PublicRoute`, `PublicRouteTableAssociation`, and `AppServer`) wait for referenced (`!Ref`) or `DependsOn` prerequisites.
+- Exact completion order within a dependency stage reflects individual AWS service provisioning and eventual-consistency check durations rather than a fixed static sequence.
+- Hardcoding an invalid or non-existent AMI identifier bypasses template YAML syntax checks and fails only when EC2 validates the image ID during `AWS::EC2::Instance` creation.
 
-## Escalation Notes
-This incident involves an unapproved production configuration change executed via a privileged role session without an accompanying change ticket. While no malicious activity has been confirmed, the lack of documentation requires escalation to the IT Change Management and Cloud Security teams for identity auditing and session verification.
+## Root Cause and Correction
+- **Root Cause:** In the controlled failure template (`labfailnow`), `AppServer` under `Resources` specified a non-existent `ImageId` (`ami-00000000000000000`) instead of resolving the SSM parameter reference `!Ref AmazonLinuxAMIID` (similar in impact to the invalid AMI ID failure in `TKT-2026-0013`).
+- **Source Correction:** Restored `AppServer.Properties.ImageId` in the source YAML template back to `!Ref AmazonLinuxAMIID` so image selection resolves dynamically from the `AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>` parameter (`/aws/service/ami-amazon-linux-latest/amzn2-ami-hvm-x86_64-gp2`). Editing only a live resource in the console would not fix the source template and would allow future deployments or updates to repeat the error or drift from code.
 
-## Lessons Learned
-Week 11 demonstrated that effective troubleshooting requires correlating multiple observability pillars. Metrics and alarms reveal *when* and *where* a failure occurs, but they cannot explain *why*. By correlating CloudWatch alarms with CloudTrail management events and AWS Config history, operations engineers can successfully close the gap between symptoms and root causes.
-
-## Professional Vocabulary
-* **Monitoring:** The continuous collection and tracking of operational metrics and health indicators across cloud environments.
-* **Metric:** A numerical value representing a specific operational measurement (e.g., CPU utilization or response time) over time.
-* **Log:** A timestamped record of discrete events, errors, or operational warnings generated by applications, operating systems, or AWS services.
-* **Alarm:** An automated watcher that monitors a metric against predefined thresholds and triggers state changes or notifications.
-* **CloudWatch:** The AWS monitoring and observability service aggregating metrics, logs, and alarms.
-* **CloudTrail:** An AWS service that records account activity and API management events for auditing and compliance.
-* **AWS Config:** A service that tracks configuration changes, evaluates resource compliance, and maintains historical snapshots of AWS resources.
-* **Audit Trail:** An immutable chronological record providing documentary evidence of sequence of activities and administrative actions.
-* **Configuration History:** The recorded chronological sequence of property changes applied to a cloud resource over its lifecycle.
-* **Incident Timeline:** An ordered sequence of events detailing the exact progression of a system failure from initiation to detection and resolution.
-* **Evidence Correlation:** The analytical process of aligning timestamps and parameters across disparate logs, metrics, and audit feeds to establish a root-cause narrative.
+## Verification, Cleanup, and Limits of Authority
+- **Verification:** Confirmed template acceptance upon upload in CloudFormation, captured exact event timestamps, logical IDs, status transitions, and the EC2 400 error message on `labfailnow`, and verified rollback completion (`ROLLBACK_COMPLETE`) on the failed run. Re-deploying/updating with the corrected template (`!Ref AmazonLinuxAMIID`) and completing final stack teardown are carried out through CloudFormation so live resources match the source `.yaml` file and no orphaned test resources remain. *(Only actions and outputs directly observed in console logs are claimed as completed.)*
+- **Cleanup:** Practice and lab stacks are removed via CloudFormation stack deletion (`Delete stack`) so managed resources are torn down through CloudFormation rather than manual piecemeal deletion.
+- **Limits of Authority:** Within this lab environment (`us-east-1`, account `8914-3226-1928`), actions are scoped to CloudFormation stack operations and lab resources permitted by the active session; broader account-wide guardrails, IAM policy changes, or multi-account organization rollouts sit outside a single stack template and require appropriate administrative permissions and change governance.
